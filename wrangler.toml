@@ -3,7 +3,7 @@ main = "worker.js"
 compatibility_date = "2026-12-01"
 
 [vars]
-ORIGIN = "https://ВАШ-ЛОГИН.github.io"
+ORIGIN = "https://2023baracuda-ctrl.github.io"
 MODEL = "gemini-3.5-flash-lite"
 
 [[durable_objects.bindings]]
