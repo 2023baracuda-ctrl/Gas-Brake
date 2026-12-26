@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Слепой компромисс</title>
+<link href="https://fonts.googleapis.com/css2?family=Unbounded:wght@600;800&family=Onest:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#232a45;--panel:#2f3759;--ink:#fff8e8;--sign:#ffc83d;--gas:#ff5a36;--brake:#3d7bff}
+*{box-sizing:border-box;margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.45 Onest,sans-serif;padding:20px 16px}
+main{max-width:430px;margin:auto;display:grid;gap:14px}
+h1,h2,.num{font-family:Unbounded,sans-serif;line-height:1.1}
+h1{font-size:2.3rem}h2{font-size:1.25rem}
+button,input{font:600 1rem Onest,sans-serif;width:100%;border:0;border-radius:14px;padding:14px}
+button{background:var(--sign);color:#232a45;cursor:pointer;box-shadow:0 4px 0 #0005}
+button:active{transform:translateY(3px);box-shadow:none}
+button:focus-visible,input:focus-visible{outline:3px solid var(--ink)}
+.plain{background:var(--panel);color:var(--ink)}
+.opt{display:flex;gap:12px;text-align:left;background:var(--panel);color:var(--ink);border-left:10px solid var(--c)}
+.opt[aria-pressed=true]{background:var(--c)}
+.gas{--c:var(--gas)}.brake{--c:var(--brake)}
+.hud{display:flex;justify-content:space-between}
+.tank{display:grid;grid-template-columns:repeat(12,1fr);gap:3px}
+.tank i{height:18px;border-radius:3px;background:var(--panel)}.tank i.on{background:var(--sign)}
+.duo{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.card{background:var(--c,var(--panel));border-radius:18px;padding:16px;animation:flip .5s}
+.num{font-size:3rem}
+@keyframes flip{from{transform:rotateY(90deg)}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+</head>
+<body>
+<main id="app"></main>
+<script type="module">
+import { BANK, newGame, resolve, nextRound, gasPlayer } from './game.js';
+
+const API = ''; // сюда адрес сервера, например https://kompromiss-api.имя.workers.dev
+const app = document.getElementById('app');
+const esc = s => String(s).replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
+let game, me = 0, code = '', token = '', players = 2, pick = 0, handoff = false, timer, last = '';
+
+function show(html, actions = {}) {
+  app.innerHTML = html;
+  app.querySelectorAll('[data-a]').forEach(b => b.onclick = () => actions[b.dataset.a](b.dataset.v));
+}
+
+async function call(action, data = {}) {
+  const r = await fetch(`${API}/${action}/${code}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token, ...data }) });
+  const d = await r.json();
+  if (!r.ok) throw new Error(d.error);
+  return d;
+}
+
+function apply(d) {
+  const key = JSON.stringify(d);
+  if (key === last) return;
+  if (game && game.round !== d.game.round) pick = 0;
+  last = key; game = d.game; me = d.me; players = d.players;
+  render();
+}
+
+function poll() {
+  clearTimeout(timer);
+  timer = setTimeout(async () => { try { apply(await call('state')); } catch {} poll(); }, 1500);
+}
+
+function home(msg = '') {
+  show(`<h1>Слепой компромисс</h1>
+  <p>Один жмёт на газ, другой на тормоз. Выбор вскрывается, только когда оба готовы.</p>
+  <p role="alert">${esc(msg)}</p>
+  ${API ? `<input id="theme" maxlength="60" value="${BANK.title}" aria-label="Тема игры">
+  <div class="duo">${['Шашлыки в ливень', 'Собеседование'].map(t => `<button class="plain" data-a="theme" data-v="${t}">${t}</button>`).join('')}</div>
+  <button data-a="create">Создать комнату для друга</button>` : ''}
+  <button class="${API ? 'plain' : ''}" data-a="local">Играть вдвоём на одном телефоне</button>`, {
+    theme: t => document.getElementById('theme').value = t,
+    local: () => { game = newGame(BANK); me = 0; code = ''; players = 2; pick = 0; handoff = true; render(); },
+    create: async () => {
+      const theme = document.getElementById('theme').value;
+      show('<h2>ИИ придумывает варианты…</h2>');
+      try {
+        const d = await call('create', { theme });
+        code = d.code; token = d.token; enter();
+      } catch (e) { home(e.message); }
+    },
+  });
+}
+
+function enter() {
+  sessionStorage.setItem(code, token);
+  history.replaceState(null, '', '?room=' + code);
+  game = null; last = '';
+  call('state').then(d => { apply(d); poll(); }).catch(e => home(e.message));
+}
+
+async function move() {
+  if (!pick) return;
+  if (!code) {
+    game.moves[me] = pick; pick = 0;
+    if (game.moves.every(m => m !== null)) resolve(game); else { me = 1 - me; handoff = true; }
+    return render();
+  }
+  try { apply(await call('move', { value: pick, round: game.round })); } catch (e) { alert(e.message); }
+}
+
+async function next() {
+  if (!code) { nextRound(game); me = 0; pick = 0; handoff = true; return render(); }
+  apply(await call('next', { round: game.round }));
+}
+
+function render() {
+  const g = game, c = g.content, i = g.round, r = g.result;
+  const role = gasPlayer(g) === me ? 'gas' : 'brake';
+  const roleName = role === 'gas' ? 'Газ' : 'Тормоз';
+  const hud = `<div class="hud"><span>${esc(c.title)}</span><span>Раунд ${i + 1} из 3</span></div>
+  <h2>${esc(c.rounds[i])}</h2>
+  <div class="hud"><span>Куш: ${g.loot.toLocaleString('ru')}</span><span>Тревога: ${g.alarm} из 2</span></div>
+  <div class="tank" role="img" aria-label="Батарейка ${g.battery} из 12">${Array.from({ length: 12 }, (_, n) => `<i class="${n < g.battery ? 'on' : ''}"></i>`).join('')}</div>`;
+
+  if (players < 2) return show(`<h2>Позовите друга</h2><p>Отправьте ссылку. Игра начнётся, когда он войдёт.</p><input readonly value="${esc(location.href)}"><button data-a="copy">Скопировать ссылку</button>`, { copy: () => navigator.clipboard.writeText(location.href) });
+
+  if (r) return show(`${hud}
+    <div class="duo"><div class="card gas">Газ<div class="num">${r.gas}</div>${esc(c.gas[i][r.gas - 1])}</div>
+    <div class="card brake">Тормоз<div class="num">${r.brake}</div>${esc(c.brake[i][r.brake - 1])}</div></div>
+    <h2>${r.ok ? (r.extra ? 'Перебдели' : 'Прокатило') : 'Спалились'}</h2>
+    <p>Опасность оказалась ${r.danger}. ${esc(r.text)}</p>
+    <p>Добыча за раунд: ${r.gain.toLocaleString('ru')}${r.debt ? `, долг по батарейке: ${r.debt}` : ''}</p>
+    ${g.over ? `<div class="card"><h2>${g.alarm >= 2 ? 'Рейд провален' : 'Ушли с добычей'}</h2><div class="num" style="font-size:2rem">${g.loot.toLocaleString('ru')}</div></div>
+    <button data-a="share">Поделиться результатом</button><button class="plain" data-a="home">Новая игра</button>` : '<button data-a="next">Следующий раунд</button>'}`, {
+    next,
+    share: () => {
+      const text = `${c.title}: наш куш ${g.loot.toLocaleString('ru')}. ${r.text}`;
+      navigator.share ? navigator.share({ text }).catch(() => {}) : navigator.clipboard.writeText(text).then(() => alert('Результат скопирован'));
+    },
+    home: () => { clearTimeout(timer); history.replaceState(null, '', location.pathname); home(); },
+  });
+
+  if (handoff && !code) return show(`${hud}<h2>Передайте телефон игроку ${me + 1}</h2><p>Второй не подглядывает.</p><button data-a="ok">Я игрок ${me + 1}, показать мои варианты</button>`, { ok: () => { handoff = false; render(); } });
+
+  if (code && g.moves[me]) return show(`${hud}<h2>Ход принят</h2><p>Ждём напарника. Его выбор вы увидите вместе со своим.</p>`);
+
+  show(`${hud}<h2>Вы — ${roleName}</h2>
+    ${c[role][i].map((t, n) => `<button class="opt ${role}" aria-pressed="${pick === n + 1}" data-a="pick" data-v="${n + 1}"><b>${n + 1}</b><span>${esc(t)}</span></button>`).join('')}
+    <button data-a="ready">Готово</button>`, { pick: v => { pick = +v; render(); }, ready: move });
+}
+
+const room = new URLSearchParams(location.search).get('room');
+if (room && API) {
+  code = room;
+  token = sessionStorage.getItem(code) || '';
+  if (token) enter();
+  else call('join').then(d => { token = d.token; enter(); }).catch(e => home(e.message));
+} else home();
+</script>
+</body>
+</html>
