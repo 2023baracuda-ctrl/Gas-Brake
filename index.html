@@ -35,7 +35,7 @@ button:focus-visible,input:focus-visible{outline:3px solid var(--ink)}
 <script type="module">
 import { BANK, newGame, resolve, nextRound, gasPlayer } from './game.js';
 
-const API = ''; // сюда адрес сервера, например https://kompromiss-api.имя.workers.dev
+const API = 'https://kompromiss-api.scamguardrm.workers.dev'; // сюда адрес сервера, например https://kompromiss-api.имя.workers.dev
 const app = document.getElementById('app');
 const esc = s => String(s).replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
 let game, me = 0, code = '', token = '', players = 2, pick = 0, handoff = false, timer, last = '';
